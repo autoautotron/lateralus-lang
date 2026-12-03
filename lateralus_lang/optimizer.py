@@ -546,8 +546,18 @@ def apply_strength_reduction(op: str, left: Any, right: Any) -> Optional[Tuple[s
     if op == "**" and right == 2:
         return ("*", left, left)
 
-    # Integer multiply by power of 2 → shift
-    if op == "*" and isinstance(right, int) and right > 0 and (right & (right - 1)) == 0:
+    # Integer multiply by power of 2 → shift.
+    # Guard: shifts are only valid on integers. Skip when the left operand is a
+    # float (e.g. 3.5 * 8) or bool-like, which would make "x << n" invalid.
+    if (
+        op == "*"
+        and isinstance(right, int)
+        and not isinstance(right, bool)
+        and right > 0
+        and (right & (right - 1)) == 0
+        and not isinstance(left, float)
+        and not isinstance(left, bool)
+    ):
         shift = right.bit_length() - 1
         return ("<<", left, shift)
 
