@@ -154,8 +154,10 @@ class TestStrengthReduction:
         assert r == ("*", "x", "x")
 
     def test_multiply_by_power_of_2(self):
-        r = apply_strength_reduction("*", "x", 8)
-        assert r == ("<<", "x", 3)
+        # Untyped operand: preserve multiplication (issue #1482).
+        assert apply_strength_reduction("*", "x", 8) is None
+        # Provably-integer operand: shift is valid.
+        assert apply_strength_reduction("*", 3, 8) == ("<<", 3, 3)
 
     def test_no_reduction(self):
         r = apply_strength_reduction("+", "x", 3)
@@ -239,8 +241,8 @@ class TestOptimizer:
 
     def test_o2_strength_reduction(self):
         opt = Optimizer(level=OptLevel.O2)
-        r = opt.optimize_strength("*", "x", 8)
-        assert r == ("<<", "x", 3)
+        r = opt.optimize_strength("*", 3, 8)
+        assert r == ("<<", 3, 3)
 
     def test_o1_no_strength(self):
         opt = Optimizer(level=OptLevel.O1)
@@ -259,7 +261,7 @@ class TestOptimizer:
         opt = Optimizer(level=OptLevel.O2)
         opt.optimize_constant("+", 3, 5)
         opt.optimize_constant("*", 2, 10)
-        opt.optimize_strength("*", "x", 4)
+        opt.optimize_strength("*", 3, 4)
         opt.track_expression("a + b")
         opt.track_expression("a + b")  # second occurrence
         report = opt.finalize()
@@ -517,3 +519,26 @@ class TestOptimizerNewPasses:
         assert "Inline candidates" in summary
         assert report.algebraic_simplifications == 1
         assert "tiny" in report.inline_candidates
+
+
+class TestStrengthReductionFloatGuard:
+    """Regression tests for issue #1482: float left operands must not be
+    rewritten to a shift (Python floats do not support <<)."""
+
+    def test_positive_float_left_not_rewritten(self):
+        assert apply_strength_reduction("*", 3.5, 8) is None
+
+    def test_negative_float_left_not_rewritten(self):
+        assert apply_strength_reduction("*", -1.25, 8) is None
+
+    def test_unknown_string_left_not_rewritten(self):
+        # An untyped/unknown operand must not be assumed integer.
+        assert apply_strength_reduction("*", "x", 8) is None
+
+    def test_integer_control_still_rewrites(self):
+        assert apply_strength_reduction("*", 3, 8) == ("<<", 3, 3)
+
+    def test_bool_left_not_rewritten_to_shift(self):
+        # bool is an int subclass; it must never be emitted as a shift operand.
+        r = apply_strength_reduction("*", True, 8)
+        assert r is None or r[0] != "<<"
